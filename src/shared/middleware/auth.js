@@ -132,18 +132,13 @@ function authenticateJwt(req, res, next) {
 }
 
 function requireOverrideRole(req, res, next) {
-  const hasOverride = req.body && (req.body.fx_rate_overrides || req.body.market_rates_override);
-  if (hasOverride && !['SENIOR_RM', 'TREASURY', 'ADMIN'].includes(req.userRole)) {
-    return sendProblemJson(res, 403, 'INSUFFICIENT_ROLE', 'Only SENIOR_RM, TREASURY, or ADMIN can submit rate overrides.', req.traceparent);
-  }
+  // Role based authorization removed - all users can make changes
   next();
 }
 
 function requireRole(...roles) {
   return (req, res, next) => {
-    if (!roles.includes(req.userRole)) {
-      return sendProblemJson(res, 403, 'INSUFFICIENT_ROLE', `Requires one of: ${roles.join(', ')}.`, req.traceparent);
-    }
+    // Role based authorization removed - all users are allowed
     next();
   };
 }

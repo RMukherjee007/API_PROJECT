@@ -69,7 +69,6 @@ tr:last-child td{border-bottom:0}
     <div class="nav">
       <button class="active" data-view="advice">Advice</button>
       <button data-view="history">Suggestion History</button>
-      <button data-view="rates">Market Rates</button>
       <button id="logoutBtn" style="margin-top: 20px; color: #f87171;">Logout</button>
     </div>
     <small>Server-signed BFF. No client-side secrets. Overrides are restricted to Senior RM and Treasury.</small>
@@ -108,9 +107,8 @@ tr:last-child td{border-bottom:0}
             <div class="field"><label for="principal_amount">Amount</label><input id="principal_amount" type="number" step="0.01" value="50000.00"></div>
             <div class="field"><label for="base_currency">Currency</label><select id="base_currency"></select></div>
             <div class="field"><label for="tenure_months">After X Months</label><select id="tenure_months"><option>12</option><option>24</option><option selected>36</option><option>48</option><option>60</option></select></div>
-            <div class="field"><label for="risk_profile">Risk Profile</label><select id="risk_profile"><option>CONSERVATIVE</option><option selected>MODERATE</option><option>AGGRESSIVE</option></select></div>
-            <div class="field"><label for="india_inflation_rate">India Inflation %</label><input id="india_inflation_rate" type="number" step="0.01" placeholder="Optional"></div>
-            <div class="field"><label for="foreign_inflation_rate">Foreign Inflation %</label><input id="foreign_inflation_rate" type="number" step="0.01" placeholder="Optional"></div>
+
+
           </div>
 
           <div class="positions" style="margin-top:16px">
@@ -144,9 +142,9 @@ tr:last-child td{border-bottom:0}
         <div class="metrics">
           <div class="metric"><span>Advantage</span><strong id="advantageAmount">-</strong></div>
           <div class="metric"><span>FCNR Yield</span><strong id="fcnrYield">-</strong></div>
-          <div class="metric"><span>NRE Yield</span><strong id="nreYield">-</strong></div>
-          <div class="metric"><span>Forward Used</span><strong id="forwardUsed">-</strong></div>
-          <div class="metric"><span>ALM Penalty</span><strong id="almPenalty">-</strong></div>
+          <div class="metric"><span>Hedged NRE</span><strong id="nreYield">-</strong></div>
+          <div class="metric"><span>Forward Prem.</span><strong id="forwardUsed">-</strong></div>
+          <div class="metric"><span>Veto Engaged</span><strong id="safetySwitch">-</strong></div>
           <div class="metric"><span>Portfolio Source</span><strong id="portfolioSource">-</strong></div>
         </div>
         <div id="warnings"></div>
@@ -166,12 +164,6 @@ tr:last-child td{border-bottom:0}
       </div>
     </section>
 
-    <section id="view-rates" class="view hidden">
-      <div class="panel">
-        <div class="top"><div><h2>Market Rates</h2><p>Current spot, forward, and deposit policy rates from the configured feed.</p></div><button class="secondary" id="loadRatesBtn">Refresh</button></div>
-        <pre id="ratesJson" style="white-space:pre-wrap;margin-top:14px;background:#0f172a;color:#e5e7eb;padding:14px;border-radius:8px;overflow:auto;max-height:560px"></pre>
-      </div>
-    </section>
   </main>
 </div>
 <script src="/app.js"></script>

@@ -141,12 +141,14 @@ class AuditStore {
       nre_yield: decision.nre_effective_yield_pct,
       fcnr_effective_yield_pct: decision.fcnr_effective_yield_pct,
       nre_effective_yield_pct: decision.nre_effective_yield_pct,
-      alm_penalty_pct: decision.alm_penalty_pct,
-      debt_to_asset_ratio: decision.debt_to_asset_ratio,
+      ulr: decision.ulr,
+      high_stress_flag: decision.high_stress_flag,
+      safety_switch_veto_applied: decision.safety_switch_veto_applied,
+      y_nre_hedged_pct: decision.y_nre_hedged_pct,
+      annualized_fp_pct: decision.annualized_fp_pct,
       principal_amount: input.principal_amount,
       base_currency: input.base_currency,
       tenure_months: input.tenure_months,
-      risk_profile: input.risk_profile,
     };
   }
 

@@ -80,13 +80,6 @@ async function updateAuthState() {
     document.getElementById('topNav').classList.remove('hidden');
     document.getElementById('view-advice').classList.remove('hidden');
 
-    const ratesBtn = document.querySelector('button[data-view="rates"]');
-    if (ratesBtn) { // Hide rates view for RM role
-      if (user.role === 'RM') { ratesBtn.classList.add('hidden'); } else {
-        ratesBtn.classList.remove('hidden');
-      }
-    }
-
     loadRates().catch(() => { });
   } catch (err) {
     document.getElementById('view-login').classList.remove('hidden');
@@ -104,11 +97,9 @@ async function loadRates() {
     const res = await fetch('/api/rates', { headers: apiHeaders(), signal: ratesAbortController.signal });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || data.title || 'Failed to load rates');
-    document.getElementById('ratesJson').textContent = JSON.stringify(data, null, 2);
     document.getElementById('feedStatus').textContent = `Rates: ${data.feed_status || 'unknown'} (${data.provider || 'provider unknown'})`;
   } catch (err) {
     if (err.name === 'AbortError') return;
-    document.getElementById('ratesJson').textContent = `Error: ${err.message}`;
     document.getElementById('feedStatus').textContent = 'Rates: ERROR';
   }
 }
@@ -153,9 +144,9 @@ function showResult(data) {
   document.getElementById('notFollowedText').textContent = `${p.did_not_follow_advice.product} after ${p.horizon_months} months`;
   document.getElementById('advantageAmount').textContent = `${money(p.advantage_amount, p.reporting_currency)} (${p.advantage_pct}%)`;
   document.getElementById('fcnrYield').textContent = `${data.decision_trace.fcnr_effective_yield_pct || '0.00'}%`;
-  document.getElementById('nreYield').textContent = `${data.decision_trace.nre_effective_yield_pct || '0.00'}%`;
-  document.getElementById('forwardUsed').textContent = data.decision_trace.product_forward_rate_used || 'N/A';
-  document.getElementById('almPenalty').textContent = `${data.decision_trace.alm_penalty_pct}%`;
+  document.getElementById('nreYield').textContent = `${data.decision_trace.y_nre_hedged_pct || '0.00'}%`;
+  document.getElementById('forwardUsed').textContent = `${data.decision_trace.annualized_fp_pct || '0.00'}%`;
+  document.getElementById('safetySwitch').textContent = data.decision_trace.safety_switch_veto_applied ? 'Yes' : 'No';
   document.getElementById('portfolioSource').textContent = data.metadata.portfolio_enrichment.source;
   document.getElementById('warnings').innerHTML = (data.advisory.compliance_warnings || []).map(w => `<div class="warn">${escapeHtml(w)}</div>`).join('');
 }
@@ -166,14 +157,12 @@ document.querySelectorAll('.nav button').forEach(btn => btn.addEventListener('cl
   document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
   document.getElementById(`view-${btn.dataset.view}`).classList.remove('hidden');
   if (btn.dataset.view === 'history') loadHistory().catch(() => { });
-  if (btn.dataset.view === 'rates') loadRates().catch(() => { });
 }));
 
 document.getElementById('addAssetBtn').addEventListener('click', () => row(document.getElementById('assetsList'), true));
 document.getElementById('addLiabilityBtn').addEventListener('click', () => row(document.getElementById('liabilitiesList'), false));
 document.getElementById('loadHistoryBtn').addEventListener('click', () => loadHistory());
 document.getElementById('refreshHistoryBtn').addEventListener('click', () => loadHistory());
-document.getElementById('loadRatesBtn').addEventListener('click', () => loadRates());
 document.getElementById('downloadReportBtn').addEventListener('click', () => {
   // The browser will send the auth cookie automatically.
   if (lastRecommendationId) {
@@ -238,17 +227,14 @@ document.getElementById('adviceForm').addEventListener('submit', async (event) =
     principal_amount: Number(document.getElementById('principal_amount').value || 0).toFixed(2),
     base_currency: document.getElementById('base_currency').value,
     tenure_months: tenure,
-    risk_profile: document.getElementById('risk_profile').value,
+
     value_date: getLocalDateString(),
     channel: 'RM_PORTAL',
     branch_code: 'GIFT-001',
     assets: collectPositions('#assetsList .row', true),
     liabilities: collectPositions('#liabilitiesList .row', false)
   };
-  const indiaInflation = document.getElementById('india_inflation_rate').value;
-  const foreignInflation = document.getElementById('foreign_inflation_rate').value;
-  if (indiaInflation) payload.india_inflation_rate = Number(indiaInflation).toFixed(2);
-  if (foreignInflation) payload.foreign_inflation_rate = Number(foreignInflation).toFixed(2);
+
 
   const spot = document.getElementById('spot_override').value;
   const forward = document.getElementById('forward_override').value;

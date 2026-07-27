@@ -175,7 +175,7 @@ app.post('/optimize', async (req, res) => {
   }
 
   // Decorate metadata with risk + principal + override info for PDF and audit
-  result.metadata.customer_risk_profile = body.risk_profile;
+
   result.metadata.principal_amount = body.principal_amount;
   result.metadata.base_currency = body.base_currency;
   result.metadata.tenure_months = body.tenure_months;
@@ -251,9 +251,7 @@ app.get('/recommendations/:recommendation_id', (req, res) => {
     return;
   }
 
-  if (userRole !== 'ADMIN' && userRole !== 'AUDITOR' && local.ctx?.employeeId !== employeeId) {
-    return sendProblemJson(res, 403, 'FORBIDDEN', 'You do not have permission to view this recommendation.', traceparent);
-  }
+  // Role check removed
 
   const responseBody = JSON.parse(JSON.stringify(local.body));
   responseBody.metadata.retrieved_at = new Date().toISOString();
@@ -284,7 +282,7 @@ app.get('/recent-suggestions', (req, res) => {
 
   const employeeId = req.headers['x-employee-id'];
   const userRole = req.headers['x-user-role'];
-  const filterEmpId = (userRole === 'ADMIN' || userRole === 'AUDITOR') ? req.query.employee_id : employeeId;
+  const filterEmpId = req.query.employee_id;
 
   if (filterEmpId) {
     items = items.filter(i => i.employee_id === filterEmpId);
@@ -338,9 +336,7 @@ app.get('/reports/:recommendation_id', async (req, res) => {
   }
 
   const recEmployeeId = record.body?.employee_id || record.body?.metadata?.employee_id;
-  if (userRole !== 'ADMIN' && userRole !== 'AUDITOR' && recEmployeeId !== employeeId && record.ctx?.employeeId !== employeeId) {
-    return sendProblemJson(res, 403, 'FORBIDDEN', 'You do not have permission to view this report.', traceparent);
-  }
+  // Role check removed
   try {
     const pdfBuffer = await generatePdfReport(record.body);
     res.setHeader('Content-Type', 'application/pdf');

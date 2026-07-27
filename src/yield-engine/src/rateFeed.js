@@ -17,8 +17,6 @@ const PREMIUM_MAP = {
   SAR: 0.01527, QAR: 0.01569, OMR: 0.01517, BHD: 0.01531, KWD: 0.01572,
 };
 
-
-
 const POLICY_STORE = {
   fcnr: {
     USD: { '12': '5.20', '24': '5.00', '36': '4.80', '48': '4.60', '60': '4.50' },
@@ -58,11 +56,13 @@ function fixedRate(value, decimals = 6) {
 function normalizeForwardCurve(pair, rawForward, spot) {
   const curve = {};
   const ccy = pair.split('/')[0];
-  const premium = PREMIUM_MAP[ccy] || 0.015;
   const spotVal = Number(spot);
+  const premium = PREMIUM_MAP[ccy] || 0.015;
+
   for (const tenure of ['12', '24', '36', '48', '60']) {
     const years = Number(tenure) / 12;
     const derivedForward = spotVal * (1 + premium * years);
+
     const value = rawForward?.[tenure] ?? rawForward?.[`${tenure}M`] ?? rawForward?.[`${tenure}m`] ?? derivedForward;
     const fixed = fixedRate(value);
     if (!fixed) throw new Error(`Invalid forward rate for ${pair} ${tenure}M`);
@@ -153,15 +153,15 @@ class LiveRateFeed {
     }
     const previous = this.feed.spot;
     const current = snapshot.spot;
-    const maxDeviation = 0.10; // 10% max change in one interval. Should be configurable.
+    const maxDeviation = 0.50; // 50 basis points max absolute variance per feed update.
 
     for (const pair in current) {
       if (previous[pair]) {
         const prevRate = parseFloat(previous[pair]);
         const currRate = parseFloat(current[pair]);
-        const deviation = Math.abs(currRate - prevRate) / prevRate;
+        const deviation = Math.abs(currRate - prevRate);
         if (deviation > maxDeviation) {
-          return `Rate for ${pair} deviated by ${(deviation * 100).toFixed(2)}% which is over the ${(maxDeviation * 100)}% threshold.`;
+          return `Rate for ${pair} jumped by ${deviation.toFixed(2)} absolute points, over the ${maxDeviation} limit.`;
         }
       }
     }

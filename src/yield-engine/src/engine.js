@@ -23,18 +23,14 @@ const ASSET_TYPES = ['FIXED_DEPOSIT', 'NRE_ACCOUNT', 'FCNR_ACCOUNT', 'SAVINGS_AC
 const LIABILITY_TYPES = ['HOME_LOAN', 'LOAN_AGAINST_PROPERTY', 'CAR_LOAN', 'PERSONAL_LOAN', 'CREDIT_CARD_OUTSTANDING', 'OTHER'];
 const LIABILITY_WEIGHTS = { HOME_LOAN: 0.5, LOAN_AGAINST_PROPERTY: 0.7, CAR_LOAN: 0.8, PERSONAL_LOAN: 1.2, CREDIT_CARD_OUTSTANDING: 1.5, OTHER: 1.0 };
 const CHANNELS = ['BRANCH', 'INTERNET_BANKING', 'MOBILE_APP', 'RM_PORTAL'];
-const RISK_PROFILES = ['CONSERVATIVE', 'MODERATE', 'AGGRESSIVE'];
+
 
 const DECIMAL_2DP = /^\d+\.\d{2}$/;
 const PCT_PATTERN = /^-?\d+\.\d{2,4}$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const DECIMAL_GENERIC = /^\d+\.\d{2,6}$/;
 
-function calculateRealYield(nominalYieldPct, inflationPct) {
-  const nominal = new Decimal(nominalYieldPct).div(100);
-  const inflation = new Decimal(inflationPct).div(100);
-  return nominal.plus(1).div(inflation.plus(1)).minus(1).times(100).toNumber();
-}
+
 
 function resolveYieldCurveRate(curve, tenureMonths) {
   if (typeof curve === 'string' || typeof curve === 'number') return parseFloat(curve);
@@ -47,20 +43,63 @@ function resolveYieldCurveRate(curve, tenureMonths) {
   return parseFloat(curve[String(selectedBucket)] || '0.00');
 }
 
-function calculateMaturityMultiplier(ratePct, tenureMonths) {
+function getExactDaysAndGrace(valueDateStr, tenureMonths) {
+  const vDate = new Date(valueDateStr);
+  const mDate = new Date(valueDateStr);
+  mDate.setUTCMonth(mDate.getUTCMonth() + tenureMonths);
+
+  let graceDays = 0;
+  const dayOfWeek = mDate.getUTCDay();
+  if (dayOfWeek === 6) graceDays = 2; // Saturday -> Monday
+  else if (dayOfWeek === 0) graceDays = 1; // Sunday -> Monday
+
+  mDate.setUTCDate(mDate.getUTCDate() + graceDays);
+  
+  const diffTime = Math.abs(mDate.getTime() - vDate.getTime());
+  const tDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
+
+  const baseQuarterMonths = Math.floor(tenureMonths / 3) * 3;
+  const qDate = new Date(valueDateStr);
+  qDate.setUTCMonth(qDate.getUTCMonth() + baseQuarterMonths);
+  const remainingDiff = Math.abs(mDate.getTime() - qDate.getTime());
+  const remainingDays = Math.round(remainingDiff / (1000 * 60 * 60 * 24)) + graceDays;
+
+  return { tDays, graceDays, completedQuarters: Math.floor(tenureMonths / 3), remainingDays };
+}
+
+function calculateNreMaturityValue(principal, ratePct, tDays, completedQuarters, remainingDays) {
+  if (tDays < 365) return principal.toNumber();
+
+  const r = new Decimal(ratePct);
+  const quarterFactor = r.div(400).plus(1);
+  const accumulated = new Decimal(principal).times(quarterFactor.pow(completedQuarters));
+  const brokenInterest = accumulated.times(r.div(100)).times(remainingDays).div(365);
+  
+  return Math.round(accumulated.plus(brokenInterest).toNumber());
+}
+
+function calculateFcnrMaturityValue(principal, ratePct, tDays) {
+  if (tDays < 365) return principal.toNumber();
+
   const r = new Decimal(ratePct).div(100);
-  const T = new Decimal(tenureMonths).div(12);
-  if (tenureMonths < 12) {
-    return new Decimal(1).plus(r.times(T)).toNumber();
+  const dayDivisor = 360;
+
+  const fullBlocks = Math.floor(tDays / 180);
+  const dBroken = tDays % 180;
+  
+  const baseValue = new Decimal(principal).times(new Decimal(1).plus(r.div(2)).pow(fullBlocks));
+  
+  if (dBroken > 0) {
+    const brokenMultiplier = new Decimal(1).plus(r.times(dBroken).div(dayDivisor));
+    return baseValue.times(brokenMultiplier).toNumber();
   }
-  const n = new Decimal(4);
-  const exponent = n.times(T).toNumber(); // pow accepts numbers
-  return new Decimal(1).plus(r.div(n)).pow(exponent).toNumber();
+  
+  return baseValue.toNumber();
 }
 
 function validateOptimizeRequest(body, traceparent, rateFeed) {
   const invalidFields = {};
-  const required = ['customer_id', 'risk_profile', 'principal_amount', 'base_currency', 'value_date', 'tenure_months', 'channel'];
+  const required = ['customer_id', 'principal_amount', 'base_currency', 'value_date', 'tenure_months', 'channel'];
 
   for (const field of required) {
     if (body[field] === undefined || body[field] === null || body[field] === '') invalidFields[field] = 'is required';
@@ -69,13 +108,12 @@ function validateOptimizeRequest(body, traceparent, rateFeed) {
     return { status: 400, errorCode: 'MISSING_REQUIRED_FIELD', detail: 'One or more required fields are missing.', invalidFields };
   }
 
-  if (!RISK_PROFILES.includes(body.risk_profile)) invalidFields.risk_profile = `must be one of: ${RISK_PROFILES.join(', ')}`;
+
   if (!CHANNELS.includes(body.channel)) invalidFields.channel = `must be one of: ${CHANNELS.join(', ')}`;
   if (typeof body.customer_id !== 'string' || !/^[A-Za-z0-9_-]+$/.test(body.customer_id)) invalidFields.customer_id = 'must match ^[A-Za-z0-9_-]+$';
   if (typeof body.principal_amount !== 'string' || !DECIMAL_2DP.test(body.principal_amount)) invalidFields.principal_amount = 'must be a decimal string with exactly 2 decimal places, e.g. "1000000.00"';
   if (typeof body.value_date !== 'string' || !DATE_PATTERN.test(body.value_date)) invalidFields.value_date = 'must be in YYYY-MM-DD format';
-  if (body.india_inflation_rate !== undefined && (typeof body.india_inflation_rate !== 'string' || !PCT_PATTERN.test(body.india_inflation_rate))) invalidFields.india_inflation_rate = 'must match ^-?\\d+\\.\\d{2,4}$';
-  if (body.foreign_inflation_rate !== undefined && (typeof body.foreign_inflation_rate !== 'string' || !PCT_PATTERN.test(body.foreign_inflation_rate))) invalidFields.foreign_inflation_rate = 'must match ^-?\\d+\\.\\d{2,4}$';
+
   if (Object.keys(invalidFields).length > 0) {
     return { status: 400, errorCode: 'INVALID_FORMAT', detail: 'One or more fields failed format validation.', invalidFields };
   }
@@ -220,7 +258,7 @@ function validateOptimizeRequest(body, traceparent, rateFeed) {
 function computeYield(body, ctx) {
   const startedAt = Date.now();
   const { rateFeed, portfolioSource, userRole, employeeId, traceparent } = ctx;
-  const { customer_id, risk_profile, principal_amount, base_currency, value_date, tenure_months, india_inflation_rate, foreign_inflation_rate, fx_rate_overrides, market_rates_override, assets = [], liabilities = [] } = body;
+  const { customer_id, principal_amount, base_currency, value_date, tenure_months, fx_rate_overrides, market_rates_override, assets = [], liabilities = [] } = body;
 
   // BEST PRACTICE: For financial calculations, avoid using native floating-point arithmetic
   // due to potential precision errors. Use a library like 'decimal.js' or handle money
@@ -266,10 +304,6 @@ function computeYield(body, ctx) {
     }
     productForwardRate = fx_rate_overrides?.forward_rates?.[tenureKey] ? new Decimal(fx_rate_overrides.forward_rates[tenureKey]) : new Decimal(forwardFromFeed);
 
-    const nreMultiplier = new Decimal(calculateMaturityMultiplier(nreNominalPct, tenure_months));
-    const usdReturnFactor = nreMultiplier.times(productSpotRate).div(productForwardRate);
-    nreEffectiveYieldPct = usdReturnFactor.pow(1 / T).minus(1).times(100).toNumber();
-    
     productSpotRate = productSpotRate.toNumber();
     productForwardRate = productForwardRate.toNumber();
   }
@@ -313,64 +347,88 @@ function computeYield(body, ctx) {
     principalInr = principal.times(rate);
   }
 
-  const clientAssetsForRatio = totalAssetsInr.plus(principalInr);
-  const debtToAssetRatio = clientAssetsForRatio.gt(0) ? totalLiabilitiesInr.div(clientAssetsForRatio).toNumber() : 0;
-
-  let almPenaltyApplied = false, almPenaltyPct = 0, almPenaltyAmount = 0;
+  // Layer 2: The Safety Switch (User Liquidity Stress)
+  let userLiquidityStress = { ulr: 0, highRiskDebtFlag: false, isHighStress: false };
   if (portfolioAvailable) {
-    almPenaltyPct = AlmPolicyEngine.calculatePenalty({
+    userLiquidityStress = AlmPolicyEngine.calculateUserLiquidityStress({
       liabilities: body.liabilities || [],
       totalLiabilitiesInr,
-      totalAssetsInr,
-      principalInr,
-      tenureMonths: tenure_months,
-      basePenaltyPct: new Decimal(policyStore.almPenaltyPct || '0.25')
+      totalAssetsInr
     });
-    if (almPenaltyPct > 0) {
-      almPenaltyApplied = true;
-      almPenaltyAmount = principalInr.times(almPenaltyPct).div(100).toNumber();
-    }
   }
 
-  // FIXED: ALM penalty applied ONLY to FCNR (foreign currency deposit).
-  // NRE is INR-denominated — the bank has no FX mismatch risk on NRE deposits.
-  const fcnrEffectiveYieldPct = new Decimal(fcnrNominalPct).minus(almPenaltyPct).toNumber();
-  // nreEffectiveYieldPct remains unchanged — NO ALM deduction on NRE.
+  const fcnrEffectiveYieldPct = fcnrNominalPct; // No more ALM penalty
 
   let calculationMethod = 'NOMINAL';
   let fcnrFinal = fcnrEffectiveYieldPct, nreFinal = nreEffectiveYieldPct;
-  let fcnrRealYieldPct = null, nreRealYieldPct = null;
-
-  if (india_inflation_rate !== undefined && foreign_inflation_rate !== undefined) {
-    calculationMethod = 'REAL_PPP_ADJUSTED';
-    fcnrRealYieldPct = calculateRealYield(fcnrEffectiveYieldPct, foreign_inflation_rate);
-    nreRealYieldPct = calculateRealYield(nreEffectiveYieldPct, india_inflation_rate);
-    fcnrFinal = fcnrRealYieldPct;
-    nreFinal = nreRealYieldPct;
-  }
 
   let recommendedProduct = 'EQUAL_YIELD';
-  if (base_currency === 'INR') {
-    recommendedProduct = 'NRE';
-  } else {
-    const diff = new Decimal(fcnrFinal).minus(nreFinal).toNumber();
-    if (diff > config.business.decisionThresholdPct) recommendedProduct = 'FCNR';
-    else if (diff < -config.business.decisionThresholdPct) recommendedProduct = 'NRE';
-  }
+  let annualizedFpPct = 0;
+  let yNreHedgedPct = nreEffectiveYieldPct;
+  let safetySwitchVetoApplied = false;
 
-  const fxRiskFlag = recommendedProduct === 'FCNR' && risk_profile === 'CONSERVATIVE';
+  const { tDays, graceDays, completedQuarters, remainingDays } = getExactDaysAndGrace(value_date, tenure_months);
+  const fxSpreadPct = config.business.fxSpreadPct || 0.50;
+  const C = new Decimal(fxSpreadPct).div(100);
+
+  const fxRiskFlag = false;
+  
+  // Projected amounts calculation first, so we can derive exact yield
   const fcnrProjectedBaseAmount = base_currency === 'INR'
     ? null
-    : principal.times(calculateMaturityMultiplier(fcnrEffectiveYieldPct, tenure_months)).toNumber();
-  const nreProjectedInrAmount = base_currency === 'INR'
-    ? principal.times(calculateMaturityMultiplier(nreNominalPct, tenure_months)).toNumber()
-    : principal.times(productSpotRate).times(calculateMaturityMultiplier(nreNominalPct, tenure_months)).toNumber();
-  const nreProjectedBaseAmount = base_currency === 'INR'
-    ? nreProjectedInrAmount
-    : new Decimal(nreProjectedInrAmount).div(productForwardRate).toNumber();
+    : calculateFcnrMaturityValue(principal, fcnrEffectiveYieldPct, tDays);
+
+  let nreProjectedInrAmount;
+  let nreProjectedBaseAmount;
+
+  if (base_currency === 'INR') {
+    nreProjectedInrAmount = calculateNreMaturityValue(principal, nreNominalPct, tDays, completedQuarters, remainingDays);
+    nreProjectedBaseAmount = nreProjectedInrAmount;
+  } else {
+    // FX bid-ask leak applies: we buy INR at TT Buying Rate (Spot * (1 - C))
+    const inrPrincipal = principal.times(productSpotRate).times(new Decimal(1).minus(C));
+    nreProjectedInrAmount = calculateNreMaturityValue(inrPrincipal, nreNominalPct, tDays, completedQuarters, remainingDays);
+    // At maturity, we sell INR back at TT Selling Rate (Forward * (1 + C))
+    const forwardSellRate = new Decimal(productForwardRate).times(new Decimal(1).plus(C));
+    nreProjectedBaseAmount = new Decimal(nreProjectedInrAmount).div(forwardSellRate).toNumber();
+  }
+
   const fcnrProjectedInrAmount = base_currency === 'INR'
     ? null
     : new Decimal(fcnrProjectedBaseAmount).times(productForwardRate).toNumber();
+
+  if (base_currency === 'INR') {
+    recommendedProduct = 'NRE';
+  } else {
+    // Layer 1: The Market Engine (Yield Arbitrage Formula via Final Payout)
+    if (productSpotRate !== null && productForwardRate !== null) {
+      // Re-derive effective hedged yield from the final FCY projection vs initial FCY principal
+      const T_years = tDays / 365;
+      const yieldFactor = new Decimal(nreProjectedBaseAmount).div(principal);
+      // y_nre_hedged = (yieldFactor ^ (1/T_years) - 1) * 100
+      yNreHedgedPct = yieldFactor.pow(1 / T_years).minus(1).times(100).toNumber();
+
+      const fpDaysCount = ['USD', 'EUR', 'CHF'].includes(base_currency) ? 360 : 365;
+      const annualizedFpDec = new Decimal(productForwardRate).minus(productSpotRate).div(productSpotRate).times(fpDaysCount).div(tDays).times(100);
+      annualizedFpPct = annualizedFpDec.toDecimalPlaces(4).toNumber();
+    } else {
+      // Fallback if spot/forward not available
+      annualizedFpPct = 0;
+      yNreHedgedPct = nreEffectiveYieldPct;
+    }
+
+    if (yNreHedgedPct > fcnrEffectiveYieldPct) {
+      if (userLiquidityStress.isHighStress) {
+        recommendedProduct = 'FCNR';
+        safetySwitchVetoApplied = true;
+      } else {
+        recommendedProduct = 'NRE';
+      }
+    } else {
+      recommendedProduct = 'FCNR';
+    }
+  }
+
   const projectionProduct = recommendedProduct === 'EQUAL_YIELD' ? 'NRE' : recommendedProduct;
   const recommendedProjectedBaseAmount = projectionProduct === 'FCNR' ? fcnrProjectedBaseAmount : nreProjectedBaseAmount;
   const alternativeProduct = base_currency === 'INR'
@@ -384,8 +442,8 @@ function computeYield(body, ctx) {
     : 0;
 
   const complianceWarnings = [];
-  if (!portfolioAvailable) complianceWarnings.push('Portfolio data unavailable (ESB could not reach CBS). ALM penalty not applied.');
-  if (debtToAssetRatio > 0.5) complianceWarnings.push(`Liquidity Advisory: High Debt-to-Asset ratio (${debtToAssetRatio.toFixed(2)}). Client may require immediate liquidity.`);
+  if (!portfolioAvailable) complianceWarnings.push('Portfolio data unavailable (ESB could not reach CBS). Safety switch not evaluated.');
+  if (userLiquidityStress.isHighStress) complianceWarnings.push(`Liquidity Advisory: High Stress Veto Engaged (ULR: ${userLiquidityStress.ulr}). Currency risk deemed too high.`);
   if (recommendedProduct === 'FCNR') complianceWarnings.push('FCNR(B) cannot be prematurely withdrawn within the first 12 months per RBI Master Direction.');
   if (GCC_CURRENCIES.includes(base_currency)) complianceWarnings.push('GCC currency deposit routed through IFSC branch per RBI guidelines.');
   if (market_rates_override || fx_rate_overrides) complianceWarnings.push('RM-supplied rate override used. Recommendation is indicative — not based on live market data.');
@@ -435,18 +493,13 @@ function computeYield(body, ctx) {
       total_assets_inr: formatCurrency(totalAssetsInr),
       total_liabilities_inr: formatCurrency(totalLiabilitiesInr),
       weighted_bank_assets_inr: formatCurrency(weightedBankAssetsInr),
-      debt_to_asset_ratio: formatCurrency(debtToAssetRatio),
-      alm_penalty_applied: almPenaltyApplied,
-      alm_penalty_pct: formatCurrency(almPenaltyPct),
-      alm_penalty_amount: formatCurrency(almPenaltyAmount),
+      ulr: formatCurrency(userLiquidityStress.ulr),
+      high_stress_flag: userLiquidityStress.isHighStress,
+      safety_switch_veto_applied: safetySwitchVetoApplied,
+      y_nre_hedged_pct: formatCurrency(yNreHedgedPct),
+      annualized_fp_pct: formatCurrency(annualizedFpPct),
       fcnr_effective_yield_pct: base_currency === 'INR' ? '0.00' : formatCurrency(fcnrEffectiveYieldPct),
       nre_effective_yield_pct: formatCurrency(nreEffectiveYieldPct),
-      ...(calculationMethod === 'REAL_PPP_ADJUSTED' && {
-        india_inflation_rate_used: parseFloat(india_inflation_rate).toFixed(2),
-        foreign_inflation_rate_used: parseFloat(foreign_inflation_rate).toFixed(2),
-        fcnr_real_yield_pct: fcnrRealYieldPct.toFixed(2),
-        nre_real_yield_pct: nreRealYieldPct.toFixed(2),
-      }),
     },
     metadata: {
       recommendation_id: randomUUID(),
@@ -467,4 +520,4 @@ function computeYield(body, ctx) {
   };
 }
 
-module.exports = { computeYield, validateOptimizeRequest, calculateRealYield, calculateMaturityMultiplier, CONSTANTS: { POLICY_VERSION, FCNR_ELIGIBLE_CURRENCIES, GCC_CURRENCIES, DEPOSIT_BASE_CURRENCIES, ASSET_TYPES, LIABILITY_TYPES, CHANNELS, RISK_PROFILES } };
+module.exports = { computeYield, validateOptimizeRequest, getExactDaysAndGrace, calculateNreMaturityValue, calculateFcnrMaturityValue, CONSTANTS: { POLICY_VERSION, FCNR_ELIGIBLE_CURRENCIES, GCC_CURRENCIES, DEPOSIT_BASE_CURRENCIES, ASSET_TYPES, LIABILITY_TYPES, CHANNELS } };

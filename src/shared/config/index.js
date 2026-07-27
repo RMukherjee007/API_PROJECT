@@ -153,6 +153,7 @@ const config = {
     minTenureMonths: parseInt10(process.env.MIN_TENURE_MONTHS, 12),
     fcnrOverrideCapPct: parseFloat10(process.env.FCNR_OVERRIDE_CAP_PCT, 1.0),
     fwdOverrideCapPct: parseFloat10(process.env.FWD_OVERRIDE_CAP_PCT, 5.0),
+    fxSpreadPct: parseFloat10(process.env.FX_SPREAD_PCT, 0.50),
     decisionThresholdPct: parseFloat10(process.env.DECISION_THRESHOLD_PCT, 0.15),
     almPenaltyMaxPct: parseFloat10(process.env.ALM_PENALTY_MAX_PCT, 0.35),
   },

@@ -3,7 +3,6 @@ const optimizeRequestSchema = {
   additionalProperties: false,
   required: [
     'customer_id',
-    'risk_profile',
     'principal_amount',
     'base_currency',
     'value_date',
@@ -12,7 +11,6 @@ const optimizeRequestSchema = {
   ],
   properties: {
     customer_id: { type: 'string', pattern: '^[A-Za-z0-9_-]+$', minLength: 1, maxLength: 64 },
-    risk_profile: { type: 'string', enum: ['CONSERVATIVE', 'MODERATE', 'AGGRESSIVE'] },
     principal_amount: { type: 'string', pattern: '^\\d+\\.\\d{2}$' },
     base_currency: { type: 'string', enum: ['USD', 'GBP', 'EUR', 'CAD', 'AUD', 'SGD', 'JPY', 'CHF', 'HKD', 'AED', 'SAR', 'QAR', 'OMR', 'BHD', 'KWD', 'INR'] },
     value_date: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },

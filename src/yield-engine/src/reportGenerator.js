@@ -60,7 +60,7 @@ function generatePdfReport(result) {
       doc.fontSize(10).font('Helvetica').fillColor(dark);
       const meta = result.metadata;
       doc.text(`Customer ID: ${meta.customer_id}`);
-      doc.text(`Risk Profile: ${meta.customer_risk_profile || '-'}`);
+
       doc.text(`Principal: ${meta.principal_amount} ${meta.base_currency}`);
       doc.text(`Tenure: ${meta.tenure_months} months`);
       doc.text(`Value Date: ${meta.value_date}`);
@@ -90,7 +90,7 @@ function generatePdfReport(result) {
 
       const rows = [
         ['Nominal Yield', trace.fcnr_effective_yield_pct + '%', trace.nre_effective_yield_pct + '%'],
-        ['ALM Penalty', trace.alm_penalty_pct + '%', '0.00% (Not Applied)'],
+        ['Hedged NRE Yield', 'N/A', trace.y_nre_hedged_pct + '%'],
       ];
       if (trace.calculation_method === 'REAL_PPP_ADJUSTED') {
         rows.push(['Real Yield (Fisher/PPP)', trace.fcnr_real_yield_pct + '%', trace.nre_real_yield_pct + '%']);
@@ -110,17 +110,16 @@ function generatePdfReport(result) {
       doc.y = yPos + 10;
       doc.moveDown(1);
 
-      // ALM Details
-      doc.fontSize(13).font('Helvetica-Bold').fillColor(dark).text('Asset-Liability Management');
+      // Safety Switch Details
+      doc.fontSize(13).font('Helvetica-Bold').fillColor(dark).text('Safety Switch & Market Engine');
       doc.moveDown(0.3);
       doc.fontSize(10).font('Helvetica').fillColor(dark);
       doc.text(`Total Assets (INR): ${trace.total_assets_inr}`);
       doc.text(`Total Liabilities (INR): ${trace.total_liabilities_inr}`);
-      doc.text(`Weighted Bank Assets (INR): ${trace.weighted_bank_assets_inr}`);
-      doc.text(`Debt-to-Asset Ratio: ${trace.debt_to_asset_ratio}`);
-      doc.text(`ALM Penalty Applied: ${trace.alm_penalty_applied ? 'Yes' : 'No'}`);
-      doc.text(`ALM Penalty (Pct): ${trace.alm_penalty_pct}%`);
-      doc.text(`ALM Penalty (Amount INR): ${trace.alm_penalty_amount}`);
+      doc.text(`User Liquidity Ratio (ULR): ${trace.ulr}`);
+      doc.text(`High Stress Veto Engaged: ${trace.safety_switch_veto_applied ? 'Yes' : 'No'}`);
+      doc.text(`Annualized Forward Premium: ${trace.annualized_fp_pct}%`);
+      doc.text(`Hedged NRE Yield: ${trace.y_nre_hedged_pct}%`);
       doc.moveDown(1);
 
       // Compliance

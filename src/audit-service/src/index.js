@@ -87,9 +87,7 @@ app.get('/api/v1/audit/logs', async (req, res) => {
 
     const callerEmployeeId = req.headers['x-employee-id'];
     const callerUserRole = req.headers['x-user-role'];
-    if (callerUserRole !== 'ADMIN' && callerUserRole !== 'AUDITOR') {
-      employee_id = callerEmployeeId;
-    }
+    // Role check removed
 
     const data = await store.query({ page: parseInt(page, 10), limit: parseInt(limit, 10), customer_id, product, from_date, to_date, employee_id, role });
     res.status(200).json({ ...data, source: 'audit-service' });
@@ -105,9 +103,7 @@ app.get('/api/v1/audit/logs/pdf', async (req, res) => {
 
     const callerEmployeeId = req.headers['x-employee-id'];
     const callerUserRole = req.headers['x-user-role'];
-    if (callerUserRole !== 'ADMIN' && callerUserRole !== 'AUDITOR') {
-      employee_id = callerEmployeeId;
-    }
+    // Role check removed
 
     // Harden against resource exhaustion by lowering the max limit for this expensive operation.
     const safeLimit = Math.min(50, parseInt(limit, 10));

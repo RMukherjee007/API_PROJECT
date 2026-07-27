@@ -171,11 +171,11 @@ describe('shared/middleware/auth', () => {
       expect(next).toHaveBeenCalled();
     });
 
-    it('rejects RM if override requested', () => {
+    it('allows RM if override requested', () => {
       req.userRole = 'RM';
       req.body = { fx_rate_overrides: {} };
       requireOverrideRole(req, res, next);
-      expect(res.status).toHaveBeenCalledWith(403);
+      expect(next).toHaveBeenCalled();
     });
 
     it('allows ADMIN if override requested', () => {
@@ -193,10 +193,10 @@ describe('shared/middleware/auth', () => {
       expect(next).toHaveBeenCalled();
     });
 
-    it('rejects unlisted roles', () => {
+    it('allows unlisted roles', () => {
       req.userRole = 'RM';
       requireRole('ADMIN', 'AUDITOR')(req, res, next);
-      expect(res.status).toHaveBeenCalledWith(403);
+      expect(next).toHaveBeenCalled();
     });
   });
 });
