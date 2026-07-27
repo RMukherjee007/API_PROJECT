@@ -59,9 +59,12 @@ function normalizeForwardCurve(pair, rawForward, spot) {
   const spotVal = Number(spot);
   const premium = PREMIUM_MAP[ccy] || 0.015;
 
+  const baseDayCount = ['USD', 'EUR', 'CHF'].includes(ccy) ? 360 : 365;
+
   for (const tenure of ['12', '24', '36', '48', '60']) {
-    const years = Number(tenure) / 12;
-    const derivedForward = spotVal * (1 + premium * years);
+    // Approximate exact days for generic tenors without a value date (e.g., 12M = 365 days)
+    const days = Math.round((Number(tenure) / 12) * 365);
+    const derivedForward = spotVal * (1 + premium * (days / baseDayCount));
 
     const value = rawForward?.[tenure] ?? rawForward?.[`${tenure}M`] ?? rawForward?.[`${tenure}m`] ?? derivedForward;
     const fixed = fixedRate(value);
