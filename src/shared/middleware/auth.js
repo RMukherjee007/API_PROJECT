@@ -100,13 +100,24 @@ function authenticateRequest(req, res, next) {
   next();
 }
 
+function extractCookieToken(req, cookieName = 'access_token') {
+  if (req.cookies && req.cookies[cookieName]) return req.cookies[cookieName];
+  const cookieHeader = req.headers && req.headers.cookie;
+  if (!cookieHeader || typeof cookieHeader !== 'string') return null;
+  for (const part of cookieHeader.split(';')) {
+    const [k, ...v] = part.trim().split('=');
+    if (k === cookieName) return decodeURIComponent(v.join('='));
+  }
+  return null;
+}
+
 function authenticateJwt(req, res, next) {
   let token;
-  const auth = req.headers.authorization;
+  const auth = req.headers?.authorization;
   if (auth && auth.startsWith('Bearer ')) {
     token = auth.slice('Bearer '.length).trim();
-  } else if (req.query.token) {
-    token = req.query.token;
+  } else {
+    token = extractCookieToken(req, 'access_token') || req.query?.token;
   }
   
   if (!token) {
@@ -131,14 +142,23 @@ function authenticateJwt(req, res, next) {
   }
 }
 
+const OVERRIDE_ALLOWED_ROLES = new Set(['SENIOR_RM', 'TREASURY', 'ADMIN', 'SERVICE']);
+
 function requireOverrideRole(req, res, next) {
-  // Role based authorization removed - all users can make changes
+  const body = req.body || {};
+  const hasOverride = Boolean(body.fx_rate_overrides || body.market_rates_override || body.is_manual_override);
+  if (!hasOverride) return next();
+  if (!OVERRIDE_ALLOWED_ROLES.has(req.userRole)) {
+    return sendProblemJson(res, 403, 'INSUFFICIENT_ROLE', `Role "${req.userRole}" is not authorized to perform rate overrides.`, req.traceparent);
+  }
   next();
 }
 
 function requireRole(...roles) {
   return (req, res, next) => {
-    // Role based authorization removed - all users are allowed
+    if (!roles.includes(req.userRole)) {
+      return sendProblemJson(res, 403, 'INSUFFICIENT_ROLE', `Role "${req.userRole}" is not authorized for this resource.`, req.traceparent);
+    }
     next();
   };
 }

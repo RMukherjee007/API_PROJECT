@@ -157,7 +157,7 @@ function generatePdfReport(result) {
       // Signature Block - HMAC of the decision trace ensures report integrity
       const decisionTraceString = JSON.stringify(result.decision_trace);
       const signature = crypto
-        .createHmac('sha256', config.security.hmacSharedSecret)
+        .createHmac('sha256', config.security.hmacSecret)
         .update(decisionTraceString)
         .digest('hex');
 

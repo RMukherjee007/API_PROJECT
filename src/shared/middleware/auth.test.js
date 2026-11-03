@@ -171,11 +171,12 @@ describe('shared/middleware/auth', () => {
       expect(next).toHaveBeenCalled();
     });
 
-    it('allows RM if override requested', () => {
+    it('rejects RM if override requested', () => {
       req.userRole = 'RM';
       req.body = { fx_rate_overrides: {} };
       requireOverrideRole(req, res, next);
-      expect(next).toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ error_code: 'INSUFFICIENT_ROLE' }));
     });
 
     it('allows ADMIN if override requested', () => {
@@ -193,10 +194,11 @@ describe('shared/middleware/auth', () => {
       expect(next).toHaveBeenCalled();
     });
 
-    it('allows unlisted roles', () => {
+    it('rejects unlisted roles', () => {
       req.userRole = 'RM';
       requireRole('ADMIN', 'AUDITOR')(req, res, next);
-      expect(next).toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ error_code: 'INSUFFICIENT_ROLE' }));
     });
   });
 });

@@ -104,6 +104,7 @@ app.use('/api', async (req, res) => {
       'x-correlation-id': req.correlationId,
       traceparent: req.traceparent, // Forward the cookie header to allow downstream services to validate the session.
       ...(req.headers.cookie ? { cookie: req.headers.cookie } : {}),
+      ...(req.cookies?.access_token && !req.headers.authorization ? { authorization: `Bearer ${req.cookies.access_token}` } : {}),
       ...(method === 'POST' && targetPath === '/optimize' ? { 'Idempotency-Key': req.headers['idempotency-key'] || randomUUID() } : {}),
     },
   });
@@ -120,6 +121,10 @@ app.use('/api', async (req, res) => {
       const value = upstream.headers.get(header);
       if (value) res.setHeader(header, value);
     }
+    const setCookies = typeof upstream.headers.getSetCookie === 'function'
+      ? upstream.headers.getSetCookie()
+      : (upstream.headers.get('set-cookie') ? [upstream.headers.get('set-cookie')] : []);
+    if (setCookies && setCookies.length > 0) res.setHeader('Set-Cookie', setCookies);
     res.send(responseBody);
   } catch (err) {
     log.warn('frontend_gateway_proxy_failed', { error: err.message, path: req.originalUrl, correlationId: req.correlationId });

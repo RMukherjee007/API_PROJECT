@@ -15,7 +15,16 @@ const fs = require('fs');
 const config = require('../config');
 
 const logDir = path.resolve(__dirname, '../../..', 'logs');
-try { fs.mkdirSync(logDir, { recursive: true }); } catch { /* ignore */ }
+let canWriteLogDir = false;
+if (config.logging.file) {
+  try {
+    fs.mkdirSync(logDir, { recursive: true });
+    fs.accessSync(logDir, fs.constants.W_OK);
+    canWriteLogDir = true;
+  } catch {
+    canWriteLogDir = false;
+  }
+}
 
 const correlationFormat = winston.format((info) => {
   if (!info.correlationId) info.correlationId = '-';
@@ -68,7 +77,7 @@ const transports = [
   new winston.transports.Console({ format: consoleFormat }),
 ];
 
-if (config.logging.file) {
+if (config.logging.file && canWriteLogDir) {
   transports.push(
     new winston.transports.DailyRotateFile({
       filename: path.join(logDir, `${config.serviceName || 'app'}-%DATE%.log`),

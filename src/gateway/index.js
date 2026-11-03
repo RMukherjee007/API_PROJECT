@@ -108,6 +108,10 @@ async function proxyJson(res, url, init = {}) {
   const text = await r.text();
   res.status(r.status);
   res.setHeader('Content-Type', r.headers.get('content-type') || 'application/json');
+  const setCookies = typeof r.headers.getSetCookie === 'function'
+    ? r.headers.getSetCookie()
+    : (r.headers.get('set-cookie') ? [r.headers.get('set-cookie')] : []);
+  if (setCookies && setCookies.length > 0) res.setHeader('Set-Cookie', setCookies);
   res.send(text);
 }
 
@@ -136,6 +140,7 @@ function authProxy(path, method = 'POST') {
       const url = `${config.services.authUrl}${path}`;
       const headers = { 'content-type': 'application/json' };
       if (req.headers.authorization) headers.authorization = req.headers.authorization;
+      if (req.headers.cookie) headers.cookie = req.headers.cookie;
       if (req.correlationId) headers['x-correlation-id'] = req.correlationId;
       await proxyJson(res, url, { method, headers, body: method !== 'GET' ? JSON.stringify(req.body || {}) : undefined });
     } catch (err) {
@@ -183,6 +188,7 @@ app.post('/optimize', authenticateRequest, authenticateJwt, requireOverrideRole,
             portfolioData = { assets: data.assets || [], liabilities: data.liabilities || [] };
             portfolioSource = 'CBS_FETCH';
             upstreamOk = true;
+            await setCachedPortfolio(customerId, portfolioData);
           }
         } catch (err) {
           log.warn('bank_integration_unreachable_fallback_esb', { error: err.message });
@@ -227,11 +233,10 @@ app.post('/optimize', authenticateRequest, authenticateJwt, requireOverrideRole,
   }
 
   // Normalize
-  if (portfolioData.assets) portfolioData.assets = portfolioData.assets.map((a) => ({ ...a, market_value: a.market_value !== undefined ? parseFloat(a.market_value).toFixed(2) : a.market_value }));
-  if (portfolioData.liabilities) portfolioData.liabilities = portfolioData.liabilities.map((l) => ({ ...l, outstanding_principal: l.outstanding_principal !== undefined ? parseFloat(l.outstanding_principal).toFixed(2) : l.outstanding_principal }));
-
-  const finalAssets = (req.body.assets && req.body.assets.length > 0) ? req.body.assets : portfolioData.assets;
-  const finalLiabilities = (req.body.liabilities && req.body.liabilities.length > 0) ? req.body.liabilities : portfolioData.liabilities;
+  const rawAssets = (req.body.assets && req.body.assets.length > 0) ? req.body.assets : (portfolioData.assets || []);
+  const rawLiabilities = (req.body.liabilities && req.body.liabilities.length > 0) ? req.body.liabilities : (portfolioData.liabilities || []);
+  const finalAssets = rawAssets.map((a) => ({ ...a, market_value: a.market_value !== undefined && !Number.isNaN(parseFloat(a.market_value)) ? parseFloat(a.market_value).toFixed(2) : a.market_value }));
+  const finalLiabilities = rawLiabilities.map((l) => ({ ...l, outstanding_principal: l.outstanding_principal !== undefined && !Number.isNaN(parseFloat(l.outstanding_principal)) ? parseFloat(l.outstanding_principal).toFixed(2) : l.outstanding_principal }));
   const fatPayload = { ...req.body, ...portfolioData, assets: finalAssets, liabilities: finalLiabilities };
   const bodyString = JSON.stringify(fatPayload);
   const optimizeUrl = `${config.services.yieldEngineUrl}/optimize`;
@@ -348,5 +353,4 @@ function shutdown(sig) {
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('unhandledRejection', (err) => log.error('unhandled_rejection', { error: err && err.message }));
-process.on('uncaughtException', (err) => log.error('uncaught_exception', { error: err.message, stack: err.stack }));
 process.on('uncaughtException', (err) => log.error('uncaught_exception', { error: err.message, stack: err.stack }));

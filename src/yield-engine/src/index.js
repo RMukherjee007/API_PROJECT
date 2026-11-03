@@ -233,25 +233,32 @@ app.get('/recommendations/:recommendation_id', (req, res) => {
 
   if (!local) {
     // try audit-service
-    safeFetch(`${config.services.auditUrl}/api/v1/audit/recommendations/${encodeURIComponent(req.params.recommendation_id)}`, {
-      headers: {
-        'x-employee-id': employeeId,
-        'x-user-role': userRole,
-        'x-gateway-timestamp': req.headers['x-gateway-timestamp'],
-        'x-internal-signature': req.headers['x-internal-signature']
-      }
+    const auditRecPath = `/api/v1/audit/recommendations/${encodeURIComponent(req.params.recommendation_id)}`;
+    safeFetch(`${config.services.auditUrl}${auditRecPath}`, {
+      headers: buildSignedRequestHeaders({
+        secret: config.security.hmacSecret,
+        method: 'GET',
+        path: auditRecPath,
+        employeeId: employeeId || 'YIELD_ENGINE',
+        userRole: userRole || 'SERVICE',
+        extraHeaders: { traceparent },
+      }),
     }, { timeoutMs: 1500, retries: 1 })
       .then(async (r) => {
+        if (r.status === 403) return sendProblemJson(res, 403, 'FORBIDDEN', 'You do not have permission to view this recommendation.', traceparent);
         if (!r.ok) return sendProblemJson(res, 404, 'RECOMMENDATION_NOT_FOUND', `No recommendation found for ID "${req.params.recommendation_id}".`, traceparent);
         const data = await r.json();
-        data.metadata.retrieved_at = new Date().toISOString();
+        if (data.metadata) data.metadata.retrieved_at = new Date().toISOString();
         res.status(200).json(data);
       })
       .catch(() => sendProblemJson(res, 404, 'RECOMMENDATION_NOT_FOUND', `No recommendation found for ID "${req.params.recommendation_id}".`, traceparent));
     return;
   }
 
-  // Role check removed
+  const recEmployeeId = local.ctx?.employeeId || local.body?.metadata?.employee_id;
+  if (userRole !== 'ADMIN' && userRole !== 'AUDITOR' && recEmployeeId && employeeId && recEmployeeId !== employeeId) {
+    return sendProblemJson(res, 403, 'FORBIDDEN', 'You do not have permission to view this recommendation.', traceparent);
+  }
 
   const responseBody = JSON.parse(JSON.stringify(local.body));
   responseBody.metadata.retrieved_at = new Date().toISOString();
@@ -268,8 +275,8 @@ app.get('/rates', (req, res) => {
     provider: rateFeed.getProvider(),
     feed_status: rateFeed.isLive() ? 'live' : 'fallback',
     feed_error: rateFeed.getLastError(),
-    nre_rates: [12, 24, 36, 48, 60].map((m) => ({ tenure_months: m, annual_rate_pct: ps.nre, effective_from: '2026-01-01' })),
-    fcnr_rates: currencies.map((c) => ({ currency: c, tenures: [12, 24, 36, 48, 60].map((m) => ({ tenure_months: m, annual_rate_pct: ps.fcnr[c], effective_from: '2026-01-01' })) })),
+    nre_rates: [12, 24, 36, 48, 60].map((m) => ({ tenure_months: m, annual_rate_pct: parseFloat(ps.nre[String(m)]), effective_from: '2026-01-01' })),
+    fcnr_rates: currencies.map((c) => ({ currency: c, tenures: [12, 24, 36, 48, 60].map((m) => ({ tenure_months: m, annual_rate_pct: parseFloat(ps.fcnr[c][String(m)]), effective_from: '2026-01-01' })) })),
     fx_spot_rates: feed.spot,
     fx_forward_rates: feed.forward,
     history_size: rateFeed.getHistory().length,
@@ -282,7 +289,9 @@ app.get('/recent-suggestions', (req, res) => {
 
   const employeeId = req.headers['x-employee-id'];
   const userRole = req.headers['x-user-role'];
-  const filterEmpId = req.query.employee_id;
+  const filterEmpId = (userRole !== 'ADMIN' && userRole !== 'AUDITOR' && employeeId)
+    ? employeeId
+    : req.query.employee_id;
 
   if (filterEmpId) {
     items = items.filter(i => i.employee_id === filterEmpId);
@@ -293,15 +302,29 @@ app.get('/recent-suggestions', (req, res) => {
 
 app.get('/logs', async (req, res) => {
   // Delegate to audit-service; fall back to local in-memory buffer.
+  const employeeId = req.headers['x-employee-id'];
+  const userRole = req.headers['x-user-role'];
   try {
     const query = new URLSearchParams(req.query).toString();
-    const r = await safeFetch(`${config.services.auditUrl}/api/v1/audit/logs?${query}`, {}, { timeoutMs: 2000, retries: 1 });
+    const auditLogsPath = '/api/v1/audit/logs';
+    const r = await safeFetch(`${config.services.auditUrl}${auditLogsPath}${query ? '?' + query : ''}`, {
+      headers: buildSignedRequestHeaders({
+        secret: config.security.hmacSecret,
+        method: 'GET',
+        path: auditLogsPath,
+        employeeId: employeeId || 'YIELD_ENGINE',
+        userRole: userRole || 'SERVICE',
+        extraHeaders: { traceparent: req.traceparent },
+      }),
+    }, { timeoutMs: 2000, retries: 1 });
     const data = await r.json();
     return res.status(r.status).json(data);
   } catch (err) {
     // Local fallback: list the in-memory ring buffer.
     const { page = 1, limit = 50, customer_id, product } = req.query;
+    const filterEmpId = (userRole !== 'ADMIN' && userRole !== 'AUDITOR' && employeeId) ? employeeId : req.query.employee_id;
     let logs = listRecentOptimizations(parseInt(limit, 10) * 2);
+    if (filterEmpId) logs = logs.filter((l) => l.employee_id === filterEmpId);
     if (customer_id) logs = logs.filter((l) => l.customer_id === customer_id);
     if (product) logs = logs.filter((l) => l.recommended_product === String(product).toUpperCase());
     const total = logs.length;
@@ -320,14 +343,18 @@ app.get('/reports/:recommendation_id', async (req, res) => {
 
   if (!record) {
     try {
-      const r = await safeFetch(`${config.services.auditUrl}/api/v1/audit/recommendations/${encodeURIComponent(req.params.recommendation_id)}`, {
-        headers: {
-          'x-employee-id': employeeId,
-          'x-user-role': userRole,
-          'x-gateway-timestamp': req.headers['x-gateway-timestamp'],
-          'x-internal-signature': req.headers['x-internal-signature']
-        }
+      const auditRecPath = `/api/v1/audit/recommendations/${encodeURIComponent(req.params.recommendation_id)}`;
+      const r = await safeFetch(`${config.services.auditUrl}${auditRecPath}`, {
+        headers: buildSignedRequestHeaders({
+          secret: config.security.hmacSecret,
+          method: 'GET',
+          path: auditRecPath,
+          employeeId: employeeId || 'YIELD_ENGINE',
+          userRole: userRole || 'SERVICE',
+          extraHeaders: { traceparent },
+        }),
       }, { timeoutMs: 1500, retries: 1 });
+      if (r.status === 403) return sendProblemJson(res, 403, 'FORBIDDEN', 'You do not have permission to view this report.', traceparent);
       if (!r.ok) return sendProblemJson(res, 404, 'RECOMMENDATION_NOT_FOUND', `No recommendation found for ID "${req.params.recommendation_id}".`, traceparent);
       record = { body: await r.json() };
     } catch {
@@ -335,8 +362,10 @@ app.get('/reports/:recommendation_id', async (req, res) => {
     }
   }
 
-  const recEmployeeId = record.body?.employee_id || record.body?.metadata?.employee_id;
-  // Role check removed
+  const recEmployeeId = record.ctx?.employeeId || record.body?.employee_id || record.body?.metadata?.employee_id;
+  if (userRole !== 'ADMIN' && userRole !== 'AUDITOR' && recEmployeeId && employeeId && recEmployeeId !== employeeId) {
+    return sendProblemJson(res, 403, 'FORBIDDEN', 'You do not have permission to view this report.', traceparent);
+  }
   try {
     const pdfBuffer = await generatePdfReport(record.body);
     res.setHeader('Content-Type', 'application/pdf');

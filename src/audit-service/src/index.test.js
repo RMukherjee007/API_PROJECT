@@ -146,7 +146,7 @@ describe('Audit Service', () => {
         .set('X-User-Role', 'RM');
 
       expect(res.status).toBe(200);
-      expect(mockQuery).toHaveBeenCalledWith(expect.objectContaining({ employee_id: undefined }));
+      expect(mockQuery).toHaveBeenCalledWith(expect.objectContaining({ employee_id: 'RM_EMP' }));
     });
   });
 

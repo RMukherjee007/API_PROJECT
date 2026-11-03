@@ -104,6 +104,7 @@ class AuditStore {
     if (customer_id) { filters.push('customer_id = ?'); params.push(customer_id); }
     if (employee_id) { filters.push('employee_id = ?'); params.push(employee_id); }
     if (role) { filters.push('user_role = ?'); params.push(role); }
+    if (product) { filters.push("JSON_UNQUOTE(JSON_EXTRACT(advisory_json, '$.recommended_product')) = ?"); params.push(String(product).toUpperCase()); }
     if (from_date) { filters.push('created_at >= ?'); params.push(from_date); }
     if (to_date) { filters.push('created_at <= ?'); params.push(to_date); }
 

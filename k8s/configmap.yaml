@@ -31,5 +31,7 @@ data:
   AUDIT_RETENTION_DAYS: "90"
   RATE_UPDATE_INTERVAL_MS: "60000"
   BANK_LIVE_MODE: "false"
+  BCRYPT_ROUNDS: "12"
+  LOG_FILE: "false"
   CBS_ADAPTER_URL: "http://placeholder-cbs-api.local/api/portfolio"
   TMS_MARKET_DATA_URL: "http://placeholder-tms-api.local/api/rates"

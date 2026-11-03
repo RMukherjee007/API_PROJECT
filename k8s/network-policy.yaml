@@ -9,7 +9,7 @@ spec:
   - Ingress
   - Egress
 ---
-# INGRESS: Allow traffic from the NGINX ingress controller to the gateway
+# INGRESS: Allow traffic from the NGINX ingress controller to frontend and gateway
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -17,8 +17,10 @@ metadata:
   namespace: nri-yield
 spec:
   podSelector:
-    matchLabels:
-      app: gateway
+    matchExpressions:
+    - key: app
+      operator: In
+      values: ["gateway", "frontend"]
   policyTypes:
   - Ingress
   ingress:
@@ -40,14 +42,14 @@ spec:
     matchExpressions:
     - key: app
       operator: In
-      values: ["auth-service", "yield-engine", "bank-integration", "esb", "audit-service", "redis", "mysql"]
+      values: ["gateway", "frontend", "auth", "auth-service", "yield-engine", "bank", "bank-integration", "esb", "audit", "audit-service", "redis", "mysql"]
   policyTypes:
   - Ingress
   ingress:
   - from:
     - podSelector: {} # Allows all pods in the namespace
 ---
-# EGRESS: Allow gateway to talk to backends and Redis
+# EGRESS: Allow gateway and frontend to talk to backends and Redis
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -55,17 +57,24 @@ metadata:
   namespace: nri-yield
 spec:
   podSelector:
-    matchLabels:
-      app: gateway
+    matchExpressions:
+    - key: app
+      operator: In
+      values: ["gateway", "frontend"]
   policyTypes:
   - Egress
   egress:
+  - ports:
+    - protocol: UDP
+      port: 53
+    - protocol: TCP
+      port: 53
   - to:
     - podSelector:
         matchExpressions:
         - key: app
           operator: In
-          values: ["auth-service", "yield-engine", "bank-integration", "esb", "audit-service"]
+          values: ["gateway", "auth", "auth-service", "yield-engine", "bank", "bank-integration", "esb", "audit", "audit-service"]
   - to:
     - podSelector:
         matchLabels:
@@ -85,7 +94,7 @@ spec:
     matchExpressions:
     - key: app
       operator: In
-      values: ["yield-engine", "audit-service", "auth-service"]
+      values: ["yield-engine", "audit", "audit-service", "auth", "auth-service"]
   policyTypes:
   - Egress
   egress:
@@ -139,9 +148,14 @@ spec:
     matchExpressions:
     - key: app
       operator: In
-      values: ["esb", "bank-integration", "yield-engine", "auth-service", "audit-service"]
+      values: ["frontend", "esb", "bank", "bank-integration", "yield-engine", "auth", "auth-service", "audit", "audit-service"]
   policyTypes:
   - Egress
   egress:
+  - ports:
+    - protocol: UDP
+      port: 53
+    - protocol: TCP
+      port: 53
   - to:
     - podSelector: {} # Allows egress to all pods within the namespace

@@ -62,7 +62,7 @@ function getExactDaysAndGrace(valueDateStr, tenureMonths) {
   const qDate = new Date(valueDateStr);
   qDate.setUTCMonth(qDate.getUTCMonth() + baseQuarterMonths);
   const remainingDiff = Math.abs(mDate.getTime() - qDate.getTime());
-  const remainingDays = Math.round(remainingDiff / (1000 * 60 * 60 * 24)) + graceDays;
+  const remainingDays = Math.round(remainingDiff / (1000 * 60 * 60 * 24));
 
   return { tDays, graceDays, completedQuarters: Math.floor(tenureMonths / 3), remainingDays };
 }
@@ -177,8 +177,10 @@ function validateOptimizeRequest(body, traceparent, rateFeed) {
       const feed = rateFeed.getFeed();
       if (body.base_currency !== 'USD') {
         const usdInr = parseFloat(feed.spot['USD/INR']);
-        const ccyInr = parseFloat(feed.spot[`${body.base_currency}/INR`] || feed.spot[`USD/${body.base_currency}`]);
+        const ccyInr = parseFloat(body.fx_rate_overrides?.product_spot_rate || feed.spot[`${body.base_currency}/INR`]);
+        const usdCcy = parseFloat(feed.spot[`USD/${body.base_currency}`]);
         if (usdInr && ccyInr) principalUsd = principal.times(ccyInr).div(usdInr);
+        else if (usdCcy) principalUsd = principal.div(usdCcy);
         else principalUsd = NaN; // Force failure if rates are missing
       }
       // Explicitly check for NaN to prevent bypass on feed error
@@ -241,14 +243,29 @@ function validateOptimizeRequest(body, traceparent, rateFeed) {
     }
   }
 
-  if (body.market_rates_override && body.market_rates_override.fcnr_rate_pct !== undefined) {
-    const baseCurve = rateFeed.getPolicyStore().fcnr[body.base_currency];
-    const baseRatePct = resolveYieldCurveRate(baseCurve, Number(body.tenure_months));
-    const baseRate = new Decimal(baseRatePct);
-    const overrideRate = new Decimal(body.market_rates_override.fcnr_rate_pct);
-    const deviation = overrideRate.minus(baseRate).abs().toNumber();
-    if (deviation > config.business.fcnrOverrideCapPct) {
-      return { status: 422, errorCode: 'RATE_OVERRIDE_LIMIT_EXCEEDED', detail: `FCNR rate override deviates ${deviation.toFixed(2)}% from policy. Max allowed: ${config.business.fcnrOverrideCapPct}%.`, invalidFields: { 'market_rates_override.fcnr_rate_pct': `deviation exceeds ${config.business.fcnrOverrideCapPct}% limit` } };
+  if (body.market_rates_override) {
+    if (!body.market_rates_override.override_reason || String(body.market_rates_override.override_reason).trim() === '') {
+      return { status: 400, errorCode: 'MISSING_REQUIRED_FIELD', detail: 'market_rates_override.override_reason is required when overriding market rates.', invalidFields: { 'market_rates_override.override_reason': 'is required' } };
+    }
+    if (body.market_rates_override.fcnr_rate_pct !== undefined) {
+      const baseCurve = rateFeed.getPolicyStore().fcnr[body.base_currency];
+      const baseRatePct = resolveYieldCurveRate(baseCurve, Number(body.tenure_months));
+      const baseRate = new Decimal(baseRatePct);
+      const overrideRate = new Decimal(body.market_rates_override.fcnr_rate_pct);
+      const deviation = overrideRate.minus(baseRate).abs().toNumber();
+      if (deviation > config.business.fcnrOverrideCapPct) {
+        return { status: 422, errorCode: 'RATE_OVERRIDE_LIMIT_EXCEEDED', detail: `FCNR rate override deviates ${deviation.toFixed(2)}% from policy. Max allowed: ${config.business.fcnrOverrideCapPct}%.`, invalidFields: { 'market_rates_override.fcnr_rate_pct': `deviation exceeds ${config.business.fcnrOverrideCapPct}% limit` } };
+      }
+    }
+    if (body.market_rates_override.nre_rate_pct !== undefined) {
+      const baseCurve = rateFeed.getPolicyStore().nre;
+      const baseRatePct = resolveYieldCurveRate(baseCurve, Number(body.tenure_months));
+      const baseRate = new Decimal(baseRatePct);
+      const overrideRate = new Decimal(body.market_rates_override.nre_rate_pct);
+      const deviation = overrideRate.minus(baseRate).abs().toNumber();
+      if (deviation > config.business.fcnrOverrideCapPct) {
+        return { status: 422, errorCode: 'RATE_OVERRIDE_LIMIT_EXCEEDED', detail: `NRE rate override deviates ${deviation.toFixed(2)}% from policy. Max allowed: ${config.business.fcnrOverrideCapPct}%.`, invalidFields: { 'market_rates_override.nre_rate_pct': `deviation exceeds ${config.business.fcnrOverrideCapPct}% limit` } };
+      }
     }
   }
 
@@ -360,7 +377,8 @@ function computeYield(body, ctx) {
   const fcnrEffectiveYieldPct = fcnrNominalPct; // No more ALM penalty
 
   let calculationMethod = 'NOMINAL';
-  let fcnrFinal = fcnrEffectiveYieldPct, nreFinal = nreEffectiveYieldPct;
+  let fcnrRealYieldPct = null;
+  let nreRealYieldPct = null;
 
   let recommendedProduct = 'EQUAL_YIELD';
   let annualizedFpPct = 0;
@@ -395,7 +413,7 @@ function computeYield(body, ctx) {
 
   const fcnrProjectedInrAmount = base_currency === 'INR'
     ? null
-    : new Decimal(fcnrProjectedBaseAmount).times(productForwardRate).toNumber();
+    : new Decimal(fcnrProjectedBaseAmount).times(productForwardRate).times(new Decimal(1).minus(C)).toNumber();
 
   if (base_currency === 'INR') {
     recommendedProduct = 'NRE';
@@ -417,13 +435,33 @@ function computeYield(body, ctx) {
       yNreHedgedPct = nreEffectiveYieldPct;
     }
 
-    if (yNreHedgedPct > fcnrEffectiveYieldPct) {
+    // Phase 4: Fisher / PPP real-yield adjustment if inflation rates are supplied
+    let fcnrCompareYield = fcnrEffectiveYieldPct;
+    let nreCompareYield = yNreHedgedPct;
+    if (body.india_inflation_rate !== undefined && body.foreign_inflation_rate !== undefined) {
+      const indiaInf = new Decimal(body.india_inflation_rate).div(100);
+      const foreignInf = new Decimal(body.foreign_inflation_rate).div(100);
+      fcnrRealYieldPct = new Decimal(1).plus(new Decimal(fcnrEffectiveYieldPct).div(100)).div(new Decimal(1).plus(foreignInf)).minus(1).times(100).toNumber();
+      nreRealYieldPct = new Decimal(1).plus(new Decimal(yNreHedgedPct).div(100)).div(new Decimal(1).plus(indiaInf)).minus(1).times(100).toNumber();
+      calculationMethod = 'REAL_PPP_ADJUSTED';
+      fcnrCompareYield = fcnrRealYieldPct;
+      nreCompareYield = nreRealYieldPct;
+    }
+
+    const threshold = config.business.decisionThresholdPct || 0;
+    const yieldDiff = Math.abs(nreCompareYield - fcnrCompareYield);
+
+    if (nreCompareYield > fcnrCompareYield) {
       if (userLiquidityStress.isHighStress) {
         recommendedProduct = 'FCNR';
         safetySwitchVetoApplied = true;
+      } else if (yieldDiff < threshold) {
+        recommendedProduct = 'EQUAL_YIELD';
       } else {
         recommendedProduct = 'NRE';
       }
+    } else if (yieldDiff < threshold && !userLiquidityStress.isHighStress) {
+      recommendedProduct = 'EQUAL_YIELD';
     } else {
       recommendedProduct = 'FCNR';
     }
@@ -437,9 +475,15 @@ function computeYield(body, ctx) {
   const alternativeProjectedBaseAmount = alternativeProduct === 'NO_ACTION'
     ? principal.toNumber()
     : (alternativeProduct === 'FCNR' ? fcnrProjectedBaseAmount : nreProjectedBaseAmount);
-  const projectionDifferenceBase = recommendedProjectedBaseAmount !== null && alternativeProjectedBaseAmount !== null
-    ? new Decimal(recommendedProjectedBaseAmount).minus(alternativeProjectedBaseAmount).toNumber()
-    : 0;
+  const rawProjectionDiff = recommendedProjectedBaseAmount !== null && alternativeProjectedBaseAmount !== null
+    ? new Decimal(recommendedProjectedBaseAmount).minus(alternativeProjectedBaseAmount)
+    : new Decimal(0);
+  const projectionDifferenceBase = safetySwitchVetoApplied
+    ? rawProjectionDiff.abs().toNumber()
+    : rawProjectionDiff.toNumber();
+  const advantagePctDecimal = alternativeProjectedBaseAmount && alternativeProjectedBaseAmount > 0
+    ? new Decimal(projectionDifferenceBase).div(alternativeProjectedBaseAmount).times(100)
+    : new Decimal(0);
 
   const complianceWarnings = [];
   if (!portfolioAvailable) complianceWarnings.push('Portfolio data unavailable (ESB could not reach CBS). Safety switch not evaluated.');
@@ -467,9 +511,7 @@ function computeYield(body, ctx) {
           projected_inr_amount: formatCurrency(alternativeProduct === 'NO_ACTION' ? principal : (alternativeProduct === 'FCNR' ? fcnrProjectedInrAmount : nreProjectedInrAmount)),
         },
         advantage_amount: formatCurrency(projectionDifferenceBase),
-        advantage_pct: alternativeProjectedBaseAmount && alternativeProjectedBaseAmount > 0
-          ? formatCurrency((projectionDifferenceBase / alternativeProjectedBaseAmount) * 100)
-          : '0.00',
+        advantage_pct: formatCurrency(advantagePctDecimal.toNumber()),
         assumptions: {
           spot_rate_used: productSpotRate !== null ? formatCurrency(productSpotRate, 4) : null,
           forward_rate_used: productForwardRate !== null ? formatCurrency(productForwardRate, 4) : null,
@@ -500,6 +542,10 @@ function computeYield(body, ctx) {
       annualized_fp_pct: formatCurrency(annualizedFpPct),
       fcnr_effective_yield_pct: base_currency === 'INR' ? '0.00' : formatCurrency(fcnrEffectiveYieldPct),
       nre_effective_yield_pct: formatCurrency(nreEffectiveYieldPct),
+      ...(calculationMethod === 'REAL_PPP_ADJUSTED' ? {
+        fcnr_real_yield_pct: formatCurrency(fcnrRealYieldPct),
+        nre_real_yield_pct: formatCurrency(nreRealYieldPct),
+      } : {}),
     },
     metadata: {
       recommendation_id: randomUUID(),

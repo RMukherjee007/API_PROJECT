@@ -67,7 +67,7 @@ if (isProd) {
   if (isProd && !process.env.MYSQL_HOST) {
     throw new Error('Refusing to start in production without MYSQL_HOST explicitly set.');
   }
-  if (parseInt10(process.env.BCRYPT_ROUNDS, 10) < 12) {
+  if (parseInt10(process.env.BCRYPT_ROUNDS, 12) < 12) {
     throw new Error('Refusing to start in production with BCRYPT_ROUNDS below 12.');
   }
 

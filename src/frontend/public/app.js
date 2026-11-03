@@ -43,9 +43,10 @@ function row(container, isAsset) {
 function collectPositions(selector, isAsset) {
   return [...document.querySelectorAll(selector)].map(el => {
     const amount = Number(el.querySelector('.amount').value || 0);
+    const formatted = amount.toFixed(2);
     return isAsset
-      ? { currency: el.querySelector('.ccy').value, asset_type: el.querySelector('.kind').value, market_value: amount, source: 'MANUAL', valuation_date: getLocalDateString() }
-      : { currency: el.querySelector('.ccy').value, liability_type: el.querySelector('.kind').value, outstanding_principal: amount, source: 'MANUAL', valuation_date: getLocalDateString() };
+      ? { currency: el.querySelector('.ccy').value, asset_type: el.querySelector('.kind').value, market_value: formatted, source: 'MANUAL', valuation_date: getLocalDateString() }
+      : { currency: el.querySelector('.ccy').value, liability_type: el.querySelector('.kind').value, outstanding_principal: formatted, source: 'MANUAL', valuation_date: getLocalDateString() };
   }).filter(p => Number(isAsset ? p.market_value : p.outstanding_principal) > 0);
 }
 
@@ -240,15 +241,15 @@ document.getElementById('adviceForm').addEventListener('submit', async (event) =
   const forward = document.getElementById('forward_override').value;
   if (spot || forward) {
     payload.fx_rate_overrides = {};
-    if (spot) payload.fx_rate_overrides.product_spot_rate = Number(spot);
-    if (forward) payload.fx_rate_overrides.forward_rates = { [String(tenure)]: Number(forward) };
+    if (spot) payload.fx_rate_overrides.product_spot_rate = Number(spot).toFixed(4);
+    if (forward) payload.fx_rate_overrides.forward_rates = { [String(tenure)]: Number(forward).toFixed(4) };
   }
   const fcnr = document.getElementById('fcnr_override').value;
   const nre = document.getElementById('nre_override').value;
   if (fcnr || nre) {
     payload.market_rates_override = { override_reason: document.getElementById('override_reason').value.trim() };
-    if (fcnr) payload.market_rates_override.fcnr_rate_pct = Number(fcnr);
-    if (nre) payload.market_rates_override.nre_rate_pct = Number(nre);
+    if (fcnr) payload.market_rates_override.fcnr_rate_pct = Number(fcnr).toFixed(2);
+    if (nre) payload.market_rates_override.nre_rate_pct = Number(nre).toFixed(2);
   }
 
   if (optimizeAbortController) optimizeAbortController.abort();

@@ -87,7 +87,9 @@ app.get('/api/v1/audit/logs', async (req, res) => {
 
     const callerEmployeeId = req.headers['x-employee-id'];
     const callerUserRole = req.headers['x-user-role'];
-    // Role check removed
+    if (callerUserRole !== 'ADMIN' && callerUserRole !== 'AUDITOR' && callerEmployeeId) {
+      employee_id = callerEmployeeId;
+    }
 
     const data = await store.query({ page: parseInt(page, 10), limit: parseInt(limit, 10), customer_id, product, from_date, to_date, employee_id, role });
     res.status(200).json({ ...data, source: 'audit-service' });
@@ -103,10 +105,12 @@ app.get('/api/v1/audit/logs/pdf', async (req, res) => {
 
     const callerEmployeeId = req.headers['x-employee-id'];
     const callerUserRole = req.headers['x-user-role'];
-    // Role check removed
+    if (callerUserRole !== 'ADMIN' && callerUserRole !== 'AUDITOR' && callerEmployeeId) {
+      employee_id = callerEmployeeId;
+    }
 
     // Harden against resource exhaustion by lowering the max limit for this expensive operation.
-    const safeLimit = Math.min(50, parseInt(limit, 10));
+    const safeLimit = Math.min(50, parseInt(limit, 10) || 50);
     const data = await store.query({ page: parseInt(page, 10), limit: safeLimit, customer_id, product, from_date, to_date, employee_id, role });
 
     const pdfBuffer = await generateBulkPdfReport(data.logs);
@@ -196,6 +200,9 @@ app.get('/api/v1/audit/customers/:id/summary', async (req, res) => {
 app.get('/api/v1/audit/stats', async (req, res) => {
   try {
     const stats = await store.stats();
+    if (typeof stats.total === 'number') {
+      metrics.auditTotal.set(stats.total);
+    }
     res.status(200).json({ ...stats, retention_days: config.log.auditRetentionDays });
   } catch (err) {
     return sendProblemJson(res, 500, 'INTERNAL_SERVER_ERROR', 'Failed to compute stats.', req.traceparent);
@@ -208,6 +215,9 @@ app.get('/health/startup', (req, res) => res.status(store.ready ? 200 : 503).jso
 app.get('/health/ready', async (req, res) => {
   try {
     const stats = await store.stats();
+    if (typeof stats.total === 'number') {
+      metrics.auditTotal.set(stats.total);
+    }
     res.status(200).json({
       status: store.ready ? 'ready' : 'starting',
       service: 'audit-service',
@@ -235,8 +245,12 @@ function scheduleSweep(delayMs = 60 * 60 * 1000) {
     try {
       const days = config.log.auditRetentionDays;
       const cutoff = new Date(Date.now() - days * 24 * 3600 * 1000).toISOString();
-      if (config.storage.driver === 'mysql') {
+      if (config.storage.driver === 'mysql' && store.pool) {
         await store.pool.query(`DELETE FROM audit_logs WHERE created_at < ?`, [cutoff]);
+        const stats = await store.stats();
+        if (typeof stats.total === 'number') {
+          metrics.auditTotal.set(stats.total);
+        }
       }
       scheduleSweep(60 * 60 * 1000); // Reset to 1 hour
     } catch (err) {

@@ -3,30 +3,28 @@ kind: Ingress
 metadata:
   name: nri-ingress
   namespace: nri-yield
-  annotations:
-    nginx.ingress.kubernetes.io/rewrite-target: /$2
 spec:
   ingressClassName: nginx
   rules:
   - host: api.bank.com
     http:
       paths:
-      - path: /api(/|$)(.*)
-        pathType: ImplementationSpecific
+      - path: /api
+        pathType: Prefix
+        backend:
+          service:
+            name: frontend
+            port:
+              number: 3000
+      - path: /ws
+        pathType: Prefix
         backend:
           service:
             name: gateway
             port:
               number: 8080
-      - path: /ws(/|$)(.*)
-        pathType: ImplementationSpecific
-        backend:
-          service:
-            name: yield-engine
-            port:
-              number: 8083
-      - path: /?(.*)
-        pathType: ImplementationSpecific
+      - path: /
+        pathType: Prefix
         backend:
           service:
             name: frontend
